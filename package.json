@@ -7,11 +7,15 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "shipit": "scp -r ./dist/* cpanel:~/public_html/geoboardxr"
+    "shipit": "scp -r ./dist/* cpanel:~/public_html/geoboardxr",
+    "mcp": "npx tsx mcp/server.ts"
   },
   "devDependencies": {
     "@types/earcut": "^3.0.0",
+    "@types/node": "^26.6.11",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "playwright-core": "^1.65.1",
+    "tsx": "^4.23.15",
     "typescript": "~5.9.3",
     "vite": "^7.1.7"
   },
@@ -21,6 +25,7 @@
     "@babylonjs/loaders": "^8.53.1",
     "@babylonjs/materials": "^8.54.3",
     "@mapbox/martini": "^0.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "earcut": "^3.0.2",
     "geotiff": "^3.0.5"
   }

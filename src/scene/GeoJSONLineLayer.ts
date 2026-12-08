@@ -73,9 +73,16 @@ export function createGeoJSONLineLayer(
       p4.push(new Vector3(pos.x - dz * halfW, terrY + wallHeight, pos.z + dx * halfW));
     }
 
-    const ribbon = CreateRibbon(`gj-line-${idx}`, {
+    const sides = CreateRibbon(`gj-line-sides-${idx}`, {
       pathArray: [p1, p2, p3, p4], closeArray: true, closePath: false,
     }, scene);
+    // The tube (bottom, sides, top) is open at both ends — cap them so thick
+    // lines and walls read as solid volumes instead of hollow boxes
+    const last = p1.length - 1;
+    const startCap = CreateRibbon(`gj-line-capA-${idx}`, { pathArray: [[p1[0], p4[0]], [p2[0], p3[0]]] }, scene);
+    const endCap   = CreateRibbon(`gj-line-capB-${idx}`, { pathArray: [[p1[last], p4[last]], [p2[last], p3[last]]] }, scene);
+    const ribbon = Mesh.MergeMeshes([sides, startCap, endCap], true, true)!;
+    ribbon.name = `gj-line-${idx}`;
 
     const mat = new StandardMaterial(`gj-line-mat-${idx}`, scene);
     mat.diffuseColor  = FLAT_SHADING ? Color3.Black() : color;

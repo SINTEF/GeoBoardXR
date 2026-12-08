@@ -237,6 +237,76 @@ These use Point geometry (coordinates ignored). `justaudio` plays an audio file;
 
 ---
 
+## Building Layers with AI (MCP Server)
+
+`mcp/` contains an [MCP](https://modelcontextprotocol.io/) server that lets an AI assistant such as Claude Code build GeoJSON layers for the map. You ask for something like *"make a 3D heatmap of population"*. The assistant then finds the data and writes a layer, then screenshots the result to check it.
+
+The server is designed so that data never has to pass through the conversation. It downloads, transforms, clips and validates data itself and returns short summaries. That keeps large datasets fast and accurate.
+
+### Setup
+
+The server is registered in [`.mcp.json`](.mcp.json) and starts automatically when Claude Code opens the project (approve it when asked). To run it manually:
+
+```bash
+npm run mcp
+```
+
+Previews need `npm run dev` running and a Chromium-based browser. The server uses Playwright's cached Chromium, Chrome, Chromium, Brave or Edge, whichever it finds first. Set `GEOBOARD_BROWSER` to a browser executable to choose one. Set `GEOBOARD_URL` if the dev server isn't at `https://localhost:5173/`.
+
+After changing anything in `mcp/`, restart the server (`/mcp` → **geoboardxr** → **Reconnect** in Claude Code) so the assistant gets the new tools.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| `get_map_context` | Map tile bounds, size in metres, scene scale, and the models/images/audio available in `public/data/` (read from `src/main.ts`, so it follows `ANCHOR`) |
+| `get_schema` | The GeoJSON property reference plus guidance on scale and legibility |
+| `inspect_source` | Fetches a URL and returns only its structure and a few sample records, to understand a new dataset |
+| `import_layer` | Fetches one or more sources (JSON, GeoJSON, CSV, text, OPeNDAP ASCII; GET or POST), runs a short JavaScript transform on them, then clips to the map, splits Multi* geometries, validates and writes the layer. `dry_run` checks without writing |
+| `transform_layer` | Edits an existing layer with a JavaScript transform (restyle, filter, retime) without re-fetching or resending it |
+| `preview_layer` | Screenshots layers in the running app, optionally at playback times, from a chosen angle or zoomed to a bounding box, and returns the images plus console errors |
+| `describe_layer` | Compact summary of a layer: feature counts, bounds, property values, playback length |
+| `list_geojson` / `read_geojson` | List layers; read one (large files are truncated) |
+| `write_geojson` | Write a small hand-made layer |
+| `delete_geojson` | Delete a layer the MCP created (refuses other files) |
+
+Transforms run inside the server with access to the fetched data (`sources`), the map context (`ctx`) and helpers (`h`): `inBbox`, `point`/`line`/`polygon` builders, `colorRamp`, `simplify`, `haversine`, `lineLengthM`, `toScene`, `groupBy`, `splitByGap`, `columnsToRows`, `mean`, `round`, `date`, `parseCSV`, `parseOpendapAscii`. After the transform, the server:
+- drops geometry outside the map tile (unless `clip: false`)
+- splits MultiPoint/MultiLineString/MultiPolygon into single features, since the app only renders singles
+- closes polygon rings and rounds coordinates
+- warns about invalid colours, missing model/media files and `move` lines without a model
+- sets `playback: true` when features have timing
+- caps the layer at 5,000 features (`maxFeatures`)
+
+The transforms use `node:vm`, which separates them from the server code but is not a security sandbox. The server is meant to run locally for the developer only.
+
+### Output files
+
+- Every file the server writes is saved as `public/data/mcp-<name>.geojson`. These are treated as test output and are **gitignored**. Rename a file (drop the `mcp-` prefix) to keep it in the repo.
+- New files get a toggle button after restarting `npm run dev`. Edits to existing files appear on page reload.
+- Preview screenshots are saved in `mcp/previews/` (gitignored).
+
+### Preview mode
+
+`preview_layer` uses a URL-driven preview mode in the app (see [`src/preview.ts`](src/preview.ts)), which you can also open by hand:
+
+```
+https://localhost:5173/?preview&layers=mcp-population-heatmap.geojson&view=oblique
+```
+
+| Parameter | Effect |
+|---|---|
+| `preview` | Enables preview mode: skips Overpass (buildings, roads, labels), Wikimedia and AIS, and hides debug overlays |
+| `layers=a.geojson,b.geojson` | Loads only these files and switches them on (works before the manifest has picked up new files) |
+| `t=30` | Starts playback layers at 30 seconds |
+| `view=oblique\|top` | Camera preset |
+| `alpha=…&beta=…` | Camera orbit angle and tilt in radians |
+| `bbox=W,S,E,N` | Frames the camera on this longitude/latitude box |
+
+The app sets `window.__previewReady = true` once the layers are built and rendered. Without `?preview` the app behaves as normal.
+
+---
+
 ## Buildings Colour Legend
 
 See [`public/data/buildings-legend.html`](public/data/buildings-legend.html) for the full colour legend. Summary:
@@ -276,6 +346,7 @@ The cache key includes tile coordinates, so changing the map area (`ANCHOR` in `
 ```
 src/
 ├── main.ts                          # composition root — wires all layers together
+├── preview.ts                       # ?preview URL mode used by the MCP preview tool
 ├── data/
 │   ├── types.ts                     # shared types (LatLngAltLike, TerrainData, …)
 │   ├── geo.ts                       # pure coordinate math, no BabylonJS dependency
@@ -313,6 +384,11 @@ src/
 │   └── billboardUtils.ts            # camera-facing label plane helper
 └── xr/
     └── XRManager.ts                 # WebXRDefaultExperience setup
+
+mcp/
+├── server.ts                        # MCP server — tool definitions and handlers
+├── lib.ts                           # fetching, parsing, transform runtime, clipping, validation
+└── preview.ts                       # headless-browser screenshots of preview mode
 ```
 
 **Layer rule:** `src/data/` never imports BabylonJS. All BabylonJS usage is confined to `src/scene/` and `src/xr/`. Adapters are wired together only in `main.ts`.
@@ -330,6 +406,8 @@ src/
 | [@mapbox/martini](https://github.com/mapbox/martini) | 0.2 | Adaptive mesh simplification |
 | [earcut](https://github.com/mapbox/earcut) | 3 | Polygon triangulation |
 | [geotiff](https://github.com/geotiffjs/geotiff) | 3 | GeoTIFF parsing |
+| [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | 1 | MCP server for AI-built layers |
+| [playwright-core](https://playwright.dev/) | — | Headless screenshots for layer previews (dev only) |
 
 ---
 
@@ -347,7 +425,7 @@ Contributions are welcome. Open an issue to discuss before starting:
 - **Live data integration (continuous)** — connect to external APIs to stream real-time data (sensor feeds, live ocean data, ~~boat traffic~~, etc.)
 - ~~**Spatial narrative engine** — a GeoJSON-driven playback system that turns a FeatureCollection into a timed, audio-visual presentation. A scene that plays out like a guided spatial story, fully authored in GeoJSON with no timeline editor or video tooling required~~
 - **CMS / API layer** — a backend content and data management layer, enabling organisations to publish, version, and serve geospatial datasets directly to the platform (Sanity.io? Pocketbase?)
-- **AI-assisted content curation** — use an LLM to help authors generate, summarise, and organise GeoJSON layer content and playback narratives; natural-language querying of geospatial datasets to surface relevant features automatically
+- **AI-assisted content curation** (started: see [Building Layers with AI](#building-layers-with-ai-mcp-server)) — use an LLM to help authors generate, summarise, and organise GeoJSON layer content and playback narratives; natural-language querying of geospatial datasets to surface relevant features automatically
 
 ---
 

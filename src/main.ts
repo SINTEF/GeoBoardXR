@@ -40,10 +40,13 @@ import { createBoatLayer } from "./scene/BoatLayer";
 import { loadWikimediaPhotos } from "./data/loaders/wikimediaLoader";
 import { createWikimediaLayer } from "./scene/WikimediaLayer";
 import { dataUrl } from "./utils";
+import { parsePreview, framePreviewCamera, markPreviewReady } from "./preview";
 
 import "./style.css";
 
 const DEBUG = import.meta.env.DEV;
+// ?preview — headless screenshot mode used by the MCP preview tool (see src/preview.ts)
+const PREVIEW = parsePreview();
 
 const ANCHOR            = { lat: 68.69373915809578, lng: 15.402189541432762, zoom: 10 };
 const COUNTRY           = "norway"; // country-specific APIs are gated on this value
@@ -60,7 +63,7 @@ const { scene } = createScene(canvas);
 (window as any).__scene = scene;
 
 
-const gui2D = DEBUG ? AdvancedDynamicTexture.CreateFullscreenUI("ui", true, scene) : null;
+const gui2D = DEBUG && !PREVIEW ? AdvancedDynamicTexture.CreateFullscreenUI("ui", true, scene) : null;
 
 // ---------------------------------------------------------------------------
 // 2. Data pipeline
@@ -68,7 +71,7 @@ const gui2D = DEBUG ? AdvancedDynamicTexture.CreateFullscreenUI("ui", true, scen
 
 const adapter = new MapboxTerrainAdapter(
   (import.meta as { env: Record<string, string> }).env.VITE_MAPBOX_TOKEN,
-  { debug: DEBUG, kartverketAdapter: new KartverketElevationAdapter() }
+  { debug: DEBUG && !PREVIEW, kartverketAdapter: new KartverketElevationAdapter() }
 );
 
 const terrainData = await adapter.fetchTerrain(ANCHOR);
@@ -124,10 +127,11 @@ const showApiToast = (msg: string) => {
 };
 
 const { x: btx, y: bty, z: btz } = lngLatToTile(ANCHOR.lng, ANCHOR.lat, ANCHOR.zoom);
+// Preview mode skips Overpass entirely: it is slow, rate-limited and irrelevant to layer previews.
 const [buildingRes, placeRes, roadRes] = await Promise.allSettled([
-  loadOSMBuildings(btx, bty, btz),
-  loadOSMPlaces(btx, bty, btz),
-  loadOSMRoads(btx, bty, btz),
+  PREVIEW ? Promise.resolve([]) : loadOSMBuildings(btx, bty, btz),
+  PREVIEW ? Promise.resolve([]) : loadOSMPlaces(btx, bty, btz),
+  PREVIEW ? Promise.resolve([]) : loadOSMRoads(btx, bty, btz),
 ]);
 
 const buildings = buildingRes.status === "fulfilled" ? buildingRes.value : (showApiToast("API for Buildings (OSM) is unreachable — try again later"), []);
@@ -163,7 +167,7 @@ const toggleLayers: ToggleLayer[] = [
 // ---------------------------------------------------------------------------
 
 let wikimediaMeshes: import("@babylonjs/core/Meshes/mesh").Mesh[] = [];
-try {
+if (!PREVIEW) try {
   const photos = await loadWikimediaPhotos(tileBounds);
   wikimediaMeshes = await createWikimediaLayer(photos, terrainMesh, scene, getTerrainY, projWalls, pinState);
 } catch (e) {
@@ -179,7 +183,7 @@ if (wikimediaMeshes.length > 0) toggleLayers.push({ label: "Photos", meshes: wik
 //    last in the toggle row; GeoJSON layers occupy the final slot(s).
 // ---------------------------------------------------------------------------
 
-if (COUNTRY === "norway") {
+if (COUNTRY === "norway" && !PREVIEW) {
   // BarentsWatch AIS — live vessel positions (Norway only)
   let boatMeshes: import("@babylonjs/core/Meshes/mesh").Mesh[] = [];
   try {
@@ -192,7 +196,11 @@ if (COUNTRY === "norway") {
   toggleLayers.push({ label: "Boats LIVE", meshes: boatMeshes });
 }
 
-for (const filename of geojsonFiles) {
+// In preview mode, load exactly the requested files (works for files the manifest hasn't picked up yet)
+const layerFiles = PREVIEW?.layers ?? geojsonFiles;
+const previewLayerIdx: number[] = [];
+
+for (const filename of layerFiles) {
   try {
     const data = await loadGeoJSONFeatures(dataUrl(filename));
     const controller    = data.playback ? new PlaybackController() : undefined;
@@ -206,11 +214,24 @@ for (const filename of geojsonFiles) {
     // Use the GeoJSON collection's "name" property; fall back to the filename without extension
     const fallback = filename.replace(/\.geojson$/i, "");
     const displayLabel = data.name ?? (fallback.charAt(0).toUpperCase() + fallback.slice(1));
-    if (allMeshes.length > 0) toggleLayers.push({ label: displayLabel, meshes: allMeshes, playback: controller });
+    if (allMeshes.length > 0) {
+      if (PREVIEW?.layers) previewLayerIdx.push(toggleLayers.length);
+      toggleLayers.push({ label: displayLabel, meshes: allMeshes, playback: controller });
+    }
     console.log(`[GeoJSON] "${filename}" (${displayLabel}) → ${allMeshes.length} meshes`);
   } catch (e) {
     console.warn(`[GeoJSON] Failed to load "${filename}":`, e);
   }
 }
 
-createToggleButtons(scene, { min: minimumWorld, max: maximumWorld }, toggleLayers);
+const toggles = createToggleButtons(scene, { min: minimumWorld, max: maximumWorld }, toggleLayers);
+
+if (PREVIEW) {
+  for (const li of previewLayerIdx) {
+    toggles.setLayer(li, true);
+    if (PREVIEW.t !== null) toggleLayers[li].playback?.seek(PREVIEW.t);
+    toggles.setLayer(li, true); // refresh ▶/⏸ icon after seek
+  }
+  framePreviewCamera(scene, terrainMesh, getTerrainY, PREVIEW);
+  markPreviewReady(scene);
+}

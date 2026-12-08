@@ -106,8 +106,8 @@ export function createToggleButtons(
   scene: Scene,
   bounds: { min: Vector3; max: Vector3 },
   layers: ToggleLayer[],
-): void {
-  if (layers.length === 0) return;
+): { setLayer: (li: number, on: boolean) => void } {
+  if (layers.length === 0) return { setLayer: () => {} };
 
   // Log mesh counts so we can see if layers are empty
   for (const layer of layers) {
@@ -273,6 +273,24 @@ export function createToggleButtons(
     }
   };
 
+  const setLayer = (li: number, on: boolean) => {
+    states[li] = on;
+    for (const m of layers[li].meshes) m.setEnabled(on);
+
+    // Pause playback when the layer is toggled off so audio and animations stop
+    const ctrl = layers[li].playback;
+    if (!on && ctrl?.isPlaying) {
+      ctrl.pause();
+      updatePbBtns(li);
+    }
+
+    for (const { tex: t, ctx: c, texW: tw } of layerBtns[li]) {
+      drawButton(c, tw, texH, on, layers[li].label);
+      t.update();
+    }
+    console.log(`[Toggle] "${layers[li].label}" → ${on ? "ON" : "OFF"}`);
+  };
+
   // One pointer handler for all buttons — reliable across desktop + WebXR
   scene.onPointerObservable.add((info) => {
     if (info.type !== PointerEventTypes.POINTERDOWN) return;
@@ -291,24 +309,16 @@ export function createToggleButtons(
 
     const li = btnToLayer.get(hit.name);
     if (li === undefined) return;
-
-    states[li] = !states[li];
-    const on = states[li];
-    for (const m of layers[li].meshes) m.setEnabled(on);
-
-    // Pause playback when the layer is toggled off so audio and animations stop
-    const ctrl = layers[li].playback;
-    if (!on && ctrl?.isPlaying) {
-      ctrl.pause();
-      updatePbBtns(li);
-    }
-
-    for (const { tex: t, ctx: c, texW: tw } of layerBtns[li]) {
-      drawButton(c, tw, texH, on, layers[li].label);
-      t.update();
-    }
-    console.log(`[Toggle] "${layers[li].label}" → ${on ? "ON" : "OFF"}`);
+    setLayer(li, !states[li]);
   });
 
   console.log(`[Toggle] ${layers.length} layers × 4 sides ready`);
+
+  return {
+    setLayer: (li: number, on: boolean) => {
+      setLayer(li, on);
+      // Keep the ▶/⏸ icon in sync when something else starts playback
+      updatePbBtns(li);
+    },
+  };
 }
